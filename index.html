@@ -1,0 +1,133 @@
+
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P07 · Чей ответ меняет список</title>
+<style>
+body {max-width:760px;margin:24px auto;padding:0 16px;font:16px/1.5 system-ui,sans-serif;color:#17212b}
+button,select {font:inherit;margin:3px;padding:5px 8px}
+section {border-top:1px solid #bbb;padding:8px 0}
+pre {background:#f2f3f5;padding:9px;white-space:pre-wrap}
+</style>
+<h1>Панель учебных заказов</h1>
+<p><label>Статус <select id="filter"><option>ALL</option><option>READY</option></select></label>
+<button id="load">Загрузить</button> <button id="retry" disabled>Повторить</button></p>
+<section><h2>Интерфейс</h2><p id="phase"></p><p id="busy"></p>
+<p id="source"></p><p id="error"></p><ul id="orders"></ul></section>
+<section><h2>Незавершённые запросы</h2>
+<p>Завершайте запросы в любом порядке. Обновление страницы сбрасывает журнал.</p>
+<div id="pending"></div><pre id="journal"></pre></section>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const fixtures = [[5012,'READY'],[5013,'ACCEPTED'],[5014,'READY'],
+                  [5015,'CHECK'],[5016,'ISSUED'],[5017,'CANCELLED']];
+let sequence = 0;
+
+function log(line) {
+  el('journal').textContent += line + '\n';
+}
+
+function requestOrders(filter) {
+  const id = ++sequence;
+  log('Старт #' + id + ' ' + filter);
+  return new Promise((resolve, reject) => {
+    const row = document.createElement('p');
+    row.append('#' + id + ' ' + filter + ' ');
+    for (const fail of [false, true]) {
+      const button = document.createElement('button');
+      button.textContent = fail ? 'Ошибка 503' : 'Успех';
+      button.onclick = () => {
+        row.remove();
+        log((fail ? 'Ошибка #' : 'Успех #') + id + ' ' + filter);
+        if (fail) reject(Error('503 · ответ #' + id + ' ' + filter));
+        else resolve({id, filter, rows: fixtures.filter(x => filter === 'ALL' || x[1] === filter)});
+      };
+      row.append(button);
+    }
+    el('pending').append(row);
+  });
+}
+
+const state = {
+  phase:'idle',
+  busy:false,
+  orders:[],
+  source:'',
+  error:'',
+  failedFilter:null
+};
+
+// Номер последнего запущенного запроса.
+let latestRequestToken = 0;
+
+function draw() {
+  el('phase').textContent = 'Состояние: ' + state.phase;
+  el('busy').textContent = 'Загрузка: ' + (state.busy ? 'да' : 'нет');
+  el('source').textContent = state.source;
+  el('error').textContent = state.error;
+  el('retry').disabled = !state.failedFilter;
+
+  el('orders').replaceChildren(...state.orders.map(([id,status]) => {
+    const li = document.createElement('li');
+    li.textContent = 'LAB-' + id + ' · ' + status;
+    return li;
+  }));
+}
+
+async function load(filter) {
+  // Каждый запуск получает уникальный токен.
+  const token = ++latestRequestToken;
+
+  // Новый запрос отменяет возможность повтора старого.
+  Object.assign(state, {
+    phase:'loading',
+    busy:true,
+    orders:[],
+    source:'',
+    error:'',
+    failedFilter:null
+  });
+
+  draw();
+
+  try {
+    const result = await requestOrders(filter);
+
+    // Старый запрос не имеет права менять экран.
+    if (token !== latestRequestToken) return;
+
+    state.orders = result.rows;
+    state.source = 'Показан ответ #' + result.id + ' ' + result.filter;
+    state.phase = result.rows.length ? 'success' : 'empty';
+
+  } catch (error) {
+    // Старая ошибка не должна попадать в интерфейс.
+    if (token !== latestRequestToken) return;
+
+    state.phase = 'error';
+    state.error = error.message;
+    state.failedFilter = filter;
+
+  } finally {
+    // Старый запрос не должен выключать загрузку нового.
+    if (token === latestRequestToken) {
+      state.busy = false;
+      draw();
+    }
+  }
+}
+
+function retry() {
+  if (state.failedFilter && !state.busy) {
+    load(state.failedFilter);
+  }
+}
+
+el('filter').onchange = () => load(el('filter').value);
+el('load').onclick = () => load(el('filter').value);
+el('retry').onclick = retry;
+
+draw();
+</script>
+</html>
